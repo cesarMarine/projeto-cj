@@ -447,6 +447,10 @@
         }
 
         .chamado-card .btn-ver:hover { background: #1a5276; }
+        .exclusao-solicitacao{margin-top:28px;padding-top:18px;border-top:1px solid #e8edf3;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+        .btn-excluir-solicitacao{border:1px solid #dc2626;border-radius:8px;background:white;color:#b91c1c;padding:10px 15px;font:inherit;font-size:.8rem;font-weight:700;cursor:pointer}
+        .btn-excluir-solicitacao:hover{background:#fef2f2}
+        .btn-excluir-solicitacao:disabled{opacity:.5;cursor:wait}
 
         /* MODAL */
         .modal-overlay {
@@ -1814,6 +1818,7 @@ if (contatosDisponiveis.length === 0) {
                         <button class="btn-decisao-rapida btn-decisao-recusar" onclick="aplicarDecisaoRapida('Recusado')"><i class="fas fa-times"></i> Recusar</button>
                         <button class="btn-decisao-rapida btn-decisao-pendente" onclick="aplicarDecisaoRapida('Pendente')"><i class="fas fa-undo"></i> Pendente</button>
                     </div>
+                    <div class="exclusao-solicitacao"><small style="color:#64748b">Excluir esta solicitação e seu histórico.</small><button type="button" class="btn-excluir-solicitacao" onclick="excluirSolicitacao()"><i class="fas fa-trash"></i> Excluir solicitação</button></div>
                 `;
 
                 await marcarMensagensLidas(protocolo, 'tecnico');
@@ -1999,6 +2004,25 @@ async function chamarContato() {
         }
 
         let gravandoDecisao=false;
+        let excluindoSolicitacao=false;
+        async function excluirSolicitacao() {
+            if(!chamadoSelecionado||gravandoDecisao||excluindoSolicitacao)return;
+            const protocolo=chamadoSelecionado.protocolo;
+            const confirmacao=await Swal.fire({title:'Excluir solicitação?',text:`A solicitação ${protocolo} e seu histórico serão excluídos definitivamente. Digite o protocolo para confirmar.`,icon:'warning',input:'text',inputLabel:'Protocolo da solicitação',inputPlaceholder:protocolo,inputAttributes:{autocomplete:'off'},showCancelButton:true,confirmButtonText:'Excluir definitivamente',cancelButtonText:'Cancelar',confirmButtonColor:'#b91c1c',focusCancel:true,inputValidator:valor=>String(valor||'').trim()===protocolo?undefined:'Digite exatamente o protocolo informado.'});
+            if(!confirmacao.isConfirmed||chamadoSelecionado?.protocolo!==protocolo)return;
+            excluindoSolicitacao=true;
+            const botoes=[...document.querySelectorAll('.btn-excluir-solicitacao,.btn-salvar-decisao,.btn-decisao-rapida')];botoes.forEach(b=>b.disabled=true);
+            try {
+                const response=await fetch(`${API_URL}/chamado/${encodeURIComponent(protocolo)}`,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmacao:String(confirmacao.value||'').trim()}),signal:AbortSignal.timeout(30000)}),data=await response.json();
+                if(!response.ok||!data.success||data.protocolo!==protocolo)throw new Error(data.error||'A exclusão não foi confirmada.');
+                chamadosAtuais=chamadosAtuais.filter(c=>c.protocolo!==protocolo);
+                if(chamadoSelecionado?.protocolo===protocolo){document.getElementById('modalDetalhes').classList.remove('active');chamadoSelecionado=null;}
+                aplicarFiltros();atualizarBadgeNotificacoes();
+                await Swal.fire({title:'Solicitação excluída',text:`Protocolo ${protocolo}.`,icon:'success',timer:2000,showConfirmButton:false});
+                void carregarChamados();
+            }catch(error){await Swal.fire('Exclusão não confirmada',error.message,'error');}
+            finally{excluindoSolicitacao=false;botoes.forEach(b=>b.disabled=false);}
+        }
         function atualizarParecerConfirmado(garantia) {
             const item=chamadosAtuais.find(c=>c.protocolo===garantia.protocolo);
             if(item)Object.assign(item,garantia);
@@ -2012,7 +2036,7 @@ async function chamarContato() {
             if(campo)campo.value=garantia.decisao_tecnico||'';
         }
         async function gravarParecerTecnico(protocolo,payload,rota) {
-            if(gravandoDecisao)return false;
+            if(gravandoDecisao||excluindoSolicitacao)return false;
             gravandoDecisao=true;
             const botoes=[...document.querySelectorAll('.btn-salvar-decisao,.btn-decisao-rapida')];
             botoes.forEach(b=>b.disabled=true);

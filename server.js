@@ -666,6 +666,21 @@ app.put('/api/garantia/decisao/:protocolo', async (req, res) => {
     }
 });
 
+// Exclusão individual: exige confirmação explícita do protocolo e devolve o registro removido.
+app.delete('/api/garantia/chamado/:protocolo', async (req,res) => {
+    try {
+        const protocolo=String(req.params.protocolo||'').trim();
+        if(!protocolo||typeof req.body?.confirmacao!=='string'||req.body.confirmacao.trim()!==protocolo)return res.status(400).json({success:false,error:'Digite o protocolo correto para confirmar a exclusão.'});
+        const db=await openDb();
+        const excluido=await db.get('DELETE FROM chamados_cj WHERE protocolo = ? RETURNING protocolo',[protocolo]);
+        if(!excluido)return res.status(404).json({success:false,error:'Solicitação não encontrada ou já excluída.'});
+        res.json({success:true,protocolo:excluido.protocolo,mensagem:'Solicitação excluída.'});
+    }catch(error){
+        console.error('Erro ao excluir solicitação:',error.code||'erro');
+        res.status(500).json({success:false,error:'Não foi possível confirmar a exclusão. Consulte a lista antes de tentar novamente.'});
+    }
+});
+
 // Reabrir chamado
 app.put('/api/garantia/reabrir', async (req, res) => {
     try {
