@@ -47,6 +47,7 @@ if (resend) {
 app.use(cors());
 app.use(express.json({ limit: '100mb' }));
 app.use(express.urlencoded({ limit: '100mb', extended: true }));
+app.use('/api/garantia', (_req,res,next) => { res.set('Cache-Control','no-store'); next(); });
 
 // Servir arquivos estáticos
 app.use(express.static(path.join(__dirname, 'public')));
@@ -615,7 +616,6 @@ app.get('/api/garantia/detalhe/:protocolo', async (req, res) => {
 // ================================================================
 app.put('/api/garantia/status/:protocolo', async (req, res) => {
     try {
-        const db = await openDb();
         const { status } = req.body;
 
         const validos = ['Pendente', 'Em Análise', 'Aprovado', 'Recusado'];
@@ -623,16 +623,22 @@ app.put('/api/garantia/status/:protocolo', async (req, res) => {
             return res.status(400).json({ success: false, error: 'Status inválido' });
         }
 
-        const result = await db.run(`
+        const temDecisao=Object.hasOwn(req.body,'decisao');
+        if(temDecisao&&(typeof req.body.decisao!=='string'||!req.body.decisao.trim()))return res.status(400).json({success:false,error:'Decisão vazia ou inválida'});
+        const db = await openDb();
+        const garantia = await db.get(temDecisao?`
+            UPDATE chamados_cj SET status = ?, decisao_tecnico = ?, data_atualizacao = CURRENT_TIMESTAMP
+            WHERE protocolo = ? RETURNING protocolo,status,decisao_tecnico,data_atualizacao
+        `:`
             UPDATE chamados_cj SET status = ?, data_atualizacao = CURRENT_TIMESTAMP
-            WHERE protocolo = ?
-        `, [status, req.params.protocolo]);
+            WHERE protocolo = ? RETURNING protocolo,status,decisao_tecnico,data_atualizacao
+        `,temDecisao?[status,req.body.decisao.trim(),req.params.protocolo]:[status,req.params.protocolo]);
 
-        if (result.changes === 0) {
+        if (!garantia) {
             return res.status(404).json({ success: false, error: 'Chamado não encontrado' });
         }
 
-        res.json({ success: true, mensagem: 'Status atualizado!' });
+        res.json({ success: true, mensagem: 'Status atualizado!',garantia });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
     }
@@ -641,19 +647,20 @@ app.put('/api/garantia/status/:protocolo', async (req, res) => {
 // Salvar decisão do técnico
 app.put('/api/garantia/decisao/:protocolo', async (req, res) => {
     try {
-        const db = await openDb();
         const { decisao } = req.body;
 
-        if (!decisao) {
+        if (typeof decisao!=='string'||!decisao.trim()) {
             return res.status(400).json({ success: false, error: 'Decisão vazia' });
         }
 
-        await db.run(`
+        const db = await openDb();
+        const garantia=await db.get(`
             UPDATE chamados_cj SET decisao_tecnico = ?, data_atualizacao = CURRENT_TIMESTAMP
-            WHERE protocolo = ?
-        `, [decisao, req.params.protocolo]);
+            WHERE protocolo = ? RETURNING protocolo,status,decisao_tecnico,data_atualizacao
+        `, [decisao.trim(), req.params.protocolo]);
+        if(!garantia)return res.status(404).json({success:false,error:'Chamado não encontrado'});
 
-        res.json({ success: true, mensagem: 'Decisão salva!' });
+        res.json({ success: true, mensagem: 'Decisão salva!',garantia });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
     }

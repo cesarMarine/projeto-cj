@@ -384,7 +384,7 @@
             document.getElementById('resultadoContainer').style.display = 'none';
 
             try {
-                const res = await fetch(`/api/garantia/detalhe/${encodeURIComponent(protocolo)}`);
+                const res = await fetch(`/api/garantia/detalhe/${encodeURIComponent(protocolo)}`,{cache:'no-store'});
                 const data = await res.json();
 
                 document.getElementById('loading').style.display = 'none';

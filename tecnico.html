@@ -1591,7 +1591,7 @@
             modal.classList.add('active');
 
             try {
-                const response = await fetch(`${API_URL}/detalhe/${protocolo}`);
+                const response = await fetch(`${API_URL}/detalhe/${encodeURIComponent(protocolo)}`,{cache:'no-store'});
                 const data = await response.json();
 
                 if (!data.success) {
@@ -1800,8 +1800,8 @@ if (contatosDisponiveis.length === 0) {
 
                     <div class="modal-decisao">
                         <h4><i class="fas fa-pen"></i> Decisão do Técnico</h4>
-                        ${decisaoAtual ? `<div class="decisao-atual"><strong>Decisão atual:</strong><br>${decisaoAtual}</div>` : ''}
-                        <textarea id="decisaoTecnico" placeholder="Digite aqui a decisão do técnico...">${decisaoAtual}</textarea>
+                        <div class="decisao-atual" id="decisaoAtualPainel" ${decisaoAtual?'':'hidden'}><strong>Decisão atual:</strong><br><span id="decisaoAtualTexto" style="white-space:pre-wrap">${textoSeguroResposta(decisaoAtual)}</span></div>
+                        <textarea id="decisaoTecnico" placeholder="Digite aqui a decisão do técnico...">${textoSeguroResposta(decisaoAtual)}</textarea>
                         <button class="btn-salvar-decisao" onclick="salvarDecisao()"><i class="fas fa-save"></i> Salvar Decisão</button>
                     </div>
 
@@ -1996,55 +1996,61 @@ async function chamarContato() {
             } catch (error) {}
         }
 
+        let gravandoDecisao=false;
+        function atualizarParecerConfirmado(garantia) {
+            const item=chamadosAtuais.find(c=>c.protocolo===garantia.protocolo);
+            if(item)Object.assign(item,garantia);
+            if(chamadoSelecionado?.protocolo!==garantia.protocolo)return;
+            Object.assign(chamadoSelecionado,garantia);
+            const statusEl=document.getElementById('modalStatus');
+            statusEl.textContent=garantia.status;statusEl.className=`status ${getStatusClass(garantia.status)}`;
+            const painel=document.getElementById('decisaoAtualPainel'),texto=document.getElementById('decisaoAtualTexto'),campo=document.getElementById('decisaoTecnico');
+            if(painel)painel.hidden=!garantia.decisao_tecnico;
+            if(texto)texto.textContent=garantia.decisao_tecnico||'';
+            if(campo)campo.value=garantia.decisao_tecnico||'';
+        }
+        async function gravarParecerTecnico(protocolo,payload,rota) {
+            if(gravandoDecisao)return false;
+            gravandoDecisao=true;
+            const botoes=[...document.querySelectorAll('.btn-salvar-decisao,.btn-decisao-rapida')];
+            botoes.forEach(b=>b.disabled=true);
+            const campo=document.getElementById('decisaoTecnico');if(campo)campo.readOnly=true;
+            try {
+                const response=await fetch(`${API_URL}/${rota}/${encodeURIComponent(protocolo)}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store',signal:AbortSignal.timeout(30000)});
+                const data=await response.json(),g=data.garantia;
+                if(!response.ok||!data.success||!g||g.protocolo!==protocolo||(payload.decisao!==undefined&&g.decisao_tecnico!==payload.decisao)||(payload.status!==undefined&&g.status!==payload.status))throw new Error(data.error||'A gravação não foi confirmada. Confira o chamado antes de tentar novamente.');
+                atualizarParecerConfirmado(g);
+                void carregarChamados();
+                await Swal.fire({title:'Decisão salva!',text:`Parecer confirmado. Situação: ${g.status}.`,icon:'success',timer:2000,showConfirmButton:false});
+                return true;
+            } catch(error){await Swal.fire('Não foi possível confirmar',error.message,'error');return false;}
+            finally {gravandoDecisao=false;botoes.forEach(b=>b.disabled=false);if(campo)campo.readOnly=false;}
+        }
         async function aplicarDecisaoRapida(novoStatus) {
-            if (!chamadoSelecionado) return;
+            if (!chamadoSelecionado||gravandoDecisao) return;
+            const protocolo=chamadoSelecionado.protocolo;
+            const decisao=document.getElementById('decisaoTecnico').value.trim();
+            const temNovoParecer=Boolean(decisao&&decisao!==(chamadoSelecionado.decisao_tecnico||'').trim());
 
             const confirm = await Swal.fire({
                 title: 'Aplicar Decisão Rápida',
-                text: `Deseja alterar o status para "${novoStatus}"?`,
+                text: temNovoParecer?`Salvar o novo parecer e alterar a situação para "${novoStatus}"?`:`Deseja alterar o status para "${novoStatus}"?`,
                 icon: 'question',
                 showCancelButton: true,
                 confirmButtonText: 'Confirmar',
                 cancelButtonText: 'Cancelar',
                 confirmButtonColor: '#0d3b66'
             });
-            if (!confirm.isConfirmed) return;
-
-            try {
-                const response = await fetch(`${API_URL}/status/${chamadoSelecionado.protocolo}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ status: novoStatus })
-                });
-                const data = await response.json();
-                if (data.success) {
-                    Swal.fire({ title: 'Status alterado!', text: `Chamado agora está como "${novoStatus}"`, icon: 'success', timer: 2000, showConfirmButton: false });
-                    const statusEl = document.getElementById('modalStatus');
-                    statusEl.textContent = novoStatus;
-                    statusEl.className = `status ${getStatusClass(novoStatus)}`;
-                    chamadoSelecionado.status = novoStatus;
-                    carregarChamados();
-                } else Swal.fire('Erro', data.error, 'error');
-            } catch (error) { Swal.fire('Erro', error.message, 'error'); }
+            if (!confirm.isConfirmed||chamadoSelecionado?.protocolo!==protocolo) return;
+            await gravarParecerTecnico(protocolo,{status:novoStatus,...(temNovoParecer?{decisao}:{})},'status');
         }
 
         async function salvarDecisao() {
-            if (!chamadoSelecionado) return;
+            if (!chamadoSelecionado||gravandoDecisao) return;
             const decisao = document.getElementById('decisaoTecnico').value.trim();
             if (!decisao) { Swal.fire('Atenção', 'Digite a decisão antes de salvar', 'warning'); return; }
 
-            try {
-                const response = await fetch(`${API_URL}/decisao/${chamadoSelecionado.protocolo}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ decisao })
-                });
-                const data = await response.json();
-                if (data.success) {
-                    Swal.fire({ title: 'Decisão salva!', text: 'A decisão foi registrada.', icon: 'success', timer: 2000, showConfirmButton: false });
-                    chamadoSelecionado.decisao_tecnico = decisao;
-                } else Swal.fire('Erro', data.error, 'error');
-            } catch (error) { Swal.fire('Erro', error.message, 'error'); }
+            await gravarParecerTecnico(chamadoSelecionado.protocolo,{decisao},'decisao');
         }
 
         document.getElementById('filtroBusca').addEventListener('keypress', function(e) {
